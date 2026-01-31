@@ -32,7 +32,9 @@
 #include <windows.h>
 #else
 #include <sched.h>
+#if !defined(__APPLE__)
 #include <sys/capability.h>
+#endif
 #include <sys/mman.h>
 #include <sys/utsname.h>
 
@@ -75,6 +77,9 @@ bool configure_sched_fifo(int priority)
 #ifdef _WIN32
   HANDLE thread = GetCurrentThread();
   return SetThreadPriority(thread, priority);
+#elif defined(__APPLE__)
+  (void)priority;
+  return true;  // Stub for macOS
 #else
   struct sched_param schedp;
   memset(&schedp, 0, sizeof(schedp));
@@ -95,6 +100,10 @@ std::pair<bool, std::string> lock_memory()
 #ifdef _WIN32
   return {false, "Memory locking is not supported on Windows."};
 #else
+
+#ifdef __APPLE__
+  auto is_capable = [](int) -> bool { return true; };
+#else
   auto is_capable = [](cap_value_t v) -> bool {
     bool rc = false;
     cap_t caps;
@@ -110,12 +119,19 @@ std::pair<bool, std::string> lock_memory()
     cap_free(caps);
     return rc;
   };
+#endif
 
   std::string message;
   if (mlockall(MCL_CURRENT | MCL_FUTURE) == -1) {
-    if (!is_capable(CAP_IPC_LOCK)) {
+    if (false) {
+      // Stub
+    }
+#if !defined(__APPLE__)
+    else if (!is_capable(CAP_IPC_LOCK)) {
       message = "No proper privileges to lock the memory!";
-    } else if (errno == ENOMEM) {
+    }
+#endif
+    else if (errno == ENOMEM) {
       message =
         "The caller had a nonzero RLIMIT_MEMLOCK soft resource limit, but tried to lock more "
         "memory than the limit permitted. Try running the application with privileges!";
@@ -143,8 +159,8 @@ std::pair<bool, std::string> set_thread_affinity(
   NATIVE_THREAD_HANDLE thread, const std::vector<int> & cores)
 {
   std::string message;
-#ifdef _WIN32
-  message = "Thread affinity is not supported on Windows.";
+#if defined(_WIN32) || defined(__APPLE__)
+  message = "Thread affinity is not supported on Windows/macOS.";
   return std::make_pair(false, message);
 #else
   auto set_affinity_result_message = [](int result, std::string & msg) -> bool {
